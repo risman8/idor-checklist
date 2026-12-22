@@ -1,5 +1,7 @@
 # IDOR & Access Control Checklist
 
+**▶ Try it live: https://risman8.github.io/idor-checklist/**
+
 A simple, practical checklist for testing **IDOR (Insecure Direct Object Reference)**
 and **broken access control** — whether a server really checks who owns the data,
 not just whether you are logged in.
