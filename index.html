@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDOR &amp; Access Control Checklist</title>
+<meta name="description" content="A simple, practical checklist for testing IDOR and broken access control in authorized bug bounty programs and labs.">
+<style>
+  :root{
+    --bg:#0f172a; --card:#1e293b; --card2:#16213a; --text:#e2e8f0; --muted:#94a3b8;
+    --accent:#2dd4bf; --accent2:#f59e0b; --border:#334155; --ok:#34d399;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.55}
+  .wrap{max-width:720px;margin:0 auto;padding:20px 16px 48px}
+  header{padding:8px 0 4px}
+  .badge{display:inline-block;background:rgba(45,212,191,.15);color:var(--accent);border:1px solid rgba(45,212,191,.4);
+    padding:2px 10px;border-radius:999px;font-size:.78rem;font-weight:600;letter-spacing:.02em}
+  h1{font-size:1.65rem;line-height:1.2;margin:12px 0 8px}
+  .sub{color:var(--muted);margin:0 0 6px}
+  .credit{color:var(--muted);font-size:.85rem;margin:0}
+  .credit b{color:var(--text)}
+  .warn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.45);border-radius:12px;
+    padding:12px 14px;margin:18px 0;font-size:.92rem}
+  .warn b{color:var(--accent2)}
+  .progress-box{position:sticky;top:0;background:var(--bg);padding:12px 0 10px;z-index:5;border-bottom:1px solid var(--border)}
+  .progress-row{display:flex;justify-content:space-between;align-items:baseline;font-size:.9rem;color:var(--muted)}
+  .progress-row b{color:var(--text);font-size:1rem}
+  .bar{height:10px;background:var(--card);border:1px solid var(--border);border-radius:999px;overflow:hidden;margin-top:8px}
+  .bar > div{height:100%;width:0%;background:var(--accent);border-radius:999px;transition:width .25s ease}
+  section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin:16px 0}
+  section h2{font-size:1.05rem;margin:0 0 4px}
+  section .hint{color:var(--muted);font-size:.88rem;margin:0 0 10px}
+  label.item{display:flex;gap:12px;align-items:flex-start;padding:10px 10px;border-radius:10px;cursor:pointer;
+    border:1px solid transparent}
+  label.item:hover{background:var(--card2)}
+  label.item input{width:22px;height:22px;flex:0 0 22px;margin-top:1px;accent-color:var(--accent);cursor:pointer}
+  label.item span{flex:1}
+  label.item small{display:block;color:var(--muted);font-size:.85rem;margin-top:2px}
+  label.item.done span{color:var(--muted);text-decoration:line-through}
+  label.item.done small{text-decoration:none}
+  .actions{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0 8px}
+  button{font:inherit;font-weight:600;border-radius:10px;padding:12px 16px;cursor:pointer;border:1px solid var(--border);
+    background:var(--card);color:var(--text);flex:1 1 160px}
+  button.primary{background:var(--accent);color:#04201b;border-color:var(--accent)}
+  button:active{transform:translateY(1px)}
+  #summary{width:100%;min-height:150px;background:var(--card2);color:var(--text);border:1px solid var(--border);
+    border-radius:12px;padding:12px;font:inherit;font-size:.9rem;resize:vertical}
+  .note{color:var(--muted);font-size:.85rem}
+  footer{color:var(--muted);font-size:.85rem;text-align:center;margin-top:28px}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--accent);
+    color:#04201b;font-weight:700;padding:10px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:.25s}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="badge">Bug bounty notes</span>
+    <h1>IDOR &amp; Access Control Checklist</h1>
+    <p class="sub">A practical checklist for testing whether a server really checks who owns the data — not just whether you are logged in.</p>
+    <p class="credit">By <b>Risman</b> · learning bug bounty from my phone · built with AI assistance</p>
+  </header>
+
+  <div class="warn">
+    <b>Authorized testing only.</b> Use this only in official bug bounty programs, labs, or systems you own,
+    with your own test accounts. Stay inside the program scope, stop when you have proof, and never touch real users' data.
+  </div>
+
+  <div class="progress-box" aria-live="polite">
+    <div class="progress-row"><span>Progress</span><b><span id="doneCount">0</span> / <span id="totalCount">0</span> checks</b></div>
+    <div class="bar"><div id="barFill"></div></div>
+  </div>
+
+  <main id="checklist"></main>
+
+  <div class="actions">
+    <button class="primary" id="copyBtn" type="button">Copy result summary</button>
+    <button id="resetBtn" type="button">Reset checklist</button>
+  </div>
+  <p class="note">Your ticks are saved only in this browser (local storage). No account, no tracking, nothing is sent anywhere.</p>
+  <textarea id="summary" readonly aria-label="Result summary"></textarea>
+
+  <footer>
+    Hiding a button isn't security. Real security is checked on the server, on every request.
+  </footer>
+</div>
+<div class="toast" id="toast">Copied!</div>
+
+<script>
+const SECTIONS = [
+  {
+    title: "1. Prepare two test accounts",
+    hint: "You cannot prove an ownership bug with one account. You need a victim and an attacker — both yours.",
+    items: [
+      ["Create Account A and Account B", "Both are your own test accounts, ideally with the same role/plan."],
+      ["Give each account its own data", "A file, invoice, note, order, or profile item that clearly belongs to A, and one for B."],
+      ["Note both session cookies / tokens", "Keep them separate. Mixing sessions is the fastest way to fool yourself."],
+      ["Write down the exact scope", "Which domains, apps, and features the program allows. Anything outside scope is off limits."]
+    ]
+  },
+  {
+    title: "2. Map the objects and IDs",
+    hint: "Find every place the app points at a specific object.",
+    items: [
+      ["List URLs with IDs", "Numeric, UUID, slug, or encoded IDs in the path or query string."],
+      ["List IDs inside API requests", "JSON bodies, headers, and form fields — not only the address bar."],
+      ["Note predictable patterns", "Sequential numbers are easier to guess, but even random IDs must be checked server-side."],
+      ["Mark sensitive objects", "Billing, documents, messages, settings, exports, admin actions."]
+    ]
+  },
+  {
+    title: "3. Horizontal test — another user's data",
+    hint: "Same role, different owner. This is the classic IDOR.",
+    items: [
+      ["As B, request A's object by ID", "Change only the ID. Keep B's session. A safe server says 403/404."],
+      ["As B, try to edit or delete A's object", "Read access is one bug; write access is usually worse."],
+      ["As B, try to download/export A's data", "Exports and file downloads are often forgotten by access checks."],
+      ["Repeat with the ID in every position", "Path, query, JSON body, and header — checks are sometimes only on one of them."]
+    ]
+  },
+  {
+    title: "4. Vertical test — higher role",
+    hint: "Can a normal user reach admin or premium functions?",
+    items: [
+      ["As a normal user, open admin URLs directly", "Hiding the menu is not a check. Type the URL yourself."],
+      ["As a normal user, call admin API endpoints", "The UI may hide the button while the API still answers."],
+      ["Try role/plan fields in requests", "Extra fields like role, is_admin, or plan_id in your own profile update."],
+      ["Check feature gates on the server", "Paid features should fail on the API, not only disappear from the screen."]
+    ]
+  },
+  {
+    title: "5. Other methods and hidden parameters",
+    hint: "Access checks are sometimes written for one method only.",
+    items: [
+      ["Try GET, POST, PUT, PATCH, DELETE", "A blocked GET may still work as POST, or the reverse."],
+      ["Add hidden parameters", "owner_id, user_id, account_id, tenant_id — see if the server trusts them."],
+      ["Remove or blank the ID", "Missing values sometimes fall back to another record or a default account."],
+      ["Try arrays and duplicate parameters", "id=1&id=2 or id[]=1 can confuse weak parsers."]
+    ]
+  },
+  {
+    title: "6. API vs UI",
+    hint: "The screen is not the security boundary. The API is.",
+    items: [
+      ["Replay UI actions directly on the API", "Skip the screen; send the request the app would send."],
+      ["Check older API versions", "v1 endpoints sometimes keep old, weaker checks after v2 is fixed."],
+      ["Check mobile / partner APIs", "Different clients often hit different endpoints with different rules."],
+      ["Test logged-out access", "Some objects are readable with no session at all."]
+    ]
+  },
+  {
+    title: "7. Prove it cleanly",
+    hint: "A good report shows the server, not your browser, made the mistake.",
+    items: [
+      ["Save the baseline request and response", "Account B asking for B's own object: normal, allowed."],
+      ["Save the attack request and response", "Account B asking for A's object with B's session: should be denied."],
+      ["Confirm the session really is B's", "Re-check cookies/tokens before claiming. Wrong-session proof is a false report."],
+      ["Use only your own data as proof", "Never open, download, or keep real users' data to make a point."],
+      ["Stop at proof", "One clear example is enough. Do not enumerate other people's records."]
+    ]
+  },
+  {
+    title: "8. Record the result honestly",
+    hint: "Clean is a result too. Write what you actually tested — no more, no less.",
+    items: [
+      ["Mark each surface: vulnerable / clean / untested", "Untested is not clean. Name the gaps plainly."],
+      ["Note status codes and exact behavior", "403, 404, empty data, or full data — the detail decides severity."],
+      ["Write impact in one sentence", "Who can reach whose data, and what can they do with it?"],
+      ["Report through the official channel", "Only inside the program, with your proof and your test accounts."]
+    ]
+  }
+];
+
+const STORAGE_KEY = "idor-checklist-v1";
+const main = document.getElementById("checklist");
+const doneCount = document.getElementById("doneCount");
+const totalCount = document.getElementById("totalCount");
+const barFill = document.getElementById("barFill");
+const summary = document.getElementById("summary");
+const toast = document.getElementById("toast");
+
+let state = {};
+try { state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch (e) { state = {}; }
+
+const checkboxes = [];
+SECTIONS.forEach((section, si) => {
+  const sec = document.createElement("section");
+  const h = document.createElement("h2");
+  h.textContent = section.title;
+  sec.appendChild(h);
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = section.hint;
+  sec.appendChild(hint);
+  section.items.forEach((item, ii) => {
+    const id = si + "-" + ii;
+    const label = document.createElement("label");
+    label.className = "item";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.id = id;
+    box.checked = !!state[id];
+    const span = document.createElement("span");
+    span.textContent = item[0];
+    const small = document.createElement("small");
+    small.textContent = item[1];
+    span.appendChild(small);
+    label.appendChild(box);
+    label.appendChild(span);
+    sec.appendChild(label);
+    checkboxes.push(box);
+    box.addEventListener("change", () => {
+      state[id] = box.checked;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      render();
+    });
+  });
+  main.appendChild(sec);
+});
+
+function render() {
+  let done = 0;
+  checkboxes.forEach(box => {
+    box.closest("label").classList.toggle("done", box.checked);
+    if (box.checked) done++;
+  });
+  doneCount.textContent = done;
+  totalCount.textContent = checkboxes.length;
+  barFill.style.width = (checkboxes.length ? (done / checkboxes.length * 100) : 0) + "%";
+  summary.value = buildSummary(done);
+}
+
+function buildSummary(done) {
+  const lines = [];
+  lines.push("IDOR & Access Control Checklist — " + done + "/" + checkboxes.length + " checks done");
+  SECTIONS.forEach((section, si) => {
+    lines.push("");
+    lines.push(section.title);
+    section.items.forEach((item, ii) => {
+      const id = si + "-" + ii;
+      lines.push((state[id] ? "[x] " : "[ ] ") + item[0]);
+    });
+  });
+  lines.push("");
+  lines.push("Result notes (vulnerable / clean / untested, status codes, impact):");
+  lines.push("- ");
+  return lines.join("\n");
+}
+
+document.getElementById("resetBtn").addEventListener("click", () => {
+  state = {};
+  try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+  checkboxes.forEach(box => { box.checked = false; });
+  render();
+});
+
+document.getElementById("copyBtn").addEventListener("click", async () => {
+  const text = summary.value;
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch (e) {
+    summary.focus();
+    summary.select();
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+  }
+  toast.textContent = ok ? "Copied!" : "Select the text and copy it manually";
+  toast.classList.add("show");
+  setTimeout(() => toast.classList.remove("show"), 1800);
+});
+
+render();
+</script>
+</body>
+</html>
